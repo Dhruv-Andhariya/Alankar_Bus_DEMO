@@ -1,0 +1,6 @@
+{
+  "name": "Alankar Travels",
+  "description": "Commercial bus booking platform for Alankar Travels, Bhavnagar — real-time seat selection, segment-aware inventory, Razorpay sandbox checkout, digital tickets, and operations admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
