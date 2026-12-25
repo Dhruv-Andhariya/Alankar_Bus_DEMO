@@ -1,15 +1,12 @@
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { publicRouter } from './src/server/routesPublic.ts';
 import { bookingRouter } from './src/server/routesBooking.ts';
 import { adminRouter } from './src/server/routesAdmin.ts';
 import { initWebSocketServer } from './src/server/ws.ts';
-
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

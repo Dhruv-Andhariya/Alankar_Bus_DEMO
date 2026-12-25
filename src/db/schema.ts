@@ -110,6 +110,22 @@ export const userRoles = pgTable(
   (table) => [uniqueIndex('user_roles_user_role_idx').on(table.userId, table.roleId)],
 );
 
+export const adminCredentials = pgTable(
+  'admin_credentials',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .unique()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    loginId: text('login_id').notNull().unique(),
+    passwordHash: text('password_hash').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+);
+
 // 2. Locations & Network
 export const cities = pgTable('cities', {
   id: uuid('id').defaultRandom().primaryKey(),
@@ -421,6 +437,7 @@ export const bookings = pgTable(
     contactName: text('contact_name').notNull(),
     contactEmail: text('contact_email').notNull(),
     contactPhone: text('contact_phone').notNull(),
+    whatsappOptIn: boolean('whatsapp_opt_in').notNull().default(false),
     emergencyContact: text('emergency_contact').notNull().default(''),
     baseFare: numeric('base_fare', { precision: 10, scale: 2 }).notNull(),
     taxAmount: numeric('tax_amount', { precision: 10, scale: 2 }).notNull(),
@@ -595,7 +612,9 @@ export const notifications = pgTable('notifications', {
   body: text('body').notNull(),
   status: text('status').notNull().default('QUEUED'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex('notifications_booking_channel_idx').on(table.bookingId, table.channel),
+]);
 
 export const auditLogs = pgTable(
   'audit_logs',

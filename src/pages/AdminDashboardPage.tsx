@@ -38,9 +38,13 @@ type Tab =
   | 'policies';
 
 export function AdminDashboardPage() {
-  const { firebaseUser, profile, isOpsUser, loading: authLoading, signIn } = useAuth();
+  const { profile, isOpsUser, loading: authLoading, signIn } = useAuth();
   const [tab, setTab] = useState<Tab>('overview');
   const [message, setMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [adminId, setAdminId] = useState('');
+  const [password, setPassword] = useState('');
+  const [loginError, setLoginError] = useState('');
+  const [loginPending, setLoginPending] = useState(false);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const [overview, setOverview] = useState<any>(null);
@@ -82,6 +86,19 @@ export function AdminDashboardPage() {
   const flash = (type: 'ok' | 'err', text: string) => {
     setMessage({ type, text });
     window.setTimeout(() => setMessage(null), 5000);
+  };
+
+  const handleSignIn = async (event: FormEvent) => {
+    event.preventDefault();
+    setLoginPending(true);
+    setLoginError('');
+    try {
+      await signIn(adminId, password);
+    } catch (error) {
+      setLoginError(error instanceof Error ? error.message : 'Unable to sign in.');
+    } finally {
+      setLoginPending(false);
+    }
   };
 
   const loadTabData = useCallback(async (activeTab: Tab) => {
@@ -284,22 +301,45 @@ export function AdminDashboardPage() {
     );
   }
 
-  if (!firebaseUser) {
+  if (!profile) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#eaf7f4]/50 p-4">
         <div className="w-full max-w-md rounded-2xl border border-[#d6e6e3] bg-white p-8 text-center">
           <p className="font-display text-xl font-bold text-[#172b2a]">Alankar Travels Admin</p>
           <p className="mt-2 text-sm text-[#526867]">
-            Sign in with an authorized company Google account to access fleet, routes, bookings,
-            and financial operations.
+            Sign in with your administrator ID and password to manage operations.
           </p>
-          <button
-            type="button"
-            onClick={() => void signIn()}
-            className="mt-6 h-11 w-full rounded-xl bg-[#13bda6] text-sm font-semibold text-white hover:bg-[#0e9683] cursor-pointer"
-          >
-            Sign in with Google
-          </button>
+          <form onSubmit={(event) => void handleSignIn(event)} className="mt-6 space-y-3 text-left">
+            <label className="block text-xs font-semibold text-[#526867]">
+              Admin ID
+              <input
+                autoComplete="username"
+                required
+                value={adminId}
+                onChange={(event) => setAdminId(event.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-[#d6e6e3] px-3 text-sm text-[#172b2a] outline-none focus:border-[#13bda6]"
+              />
+            </label>
+            <label className="block text-xs font-semibold text-[#526867]">
+              Password
+              <input
+                autoComplete="current-password"
+                required
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                className="mt-1 h-11 w-full rounded-xl border border-[#d6e6e3] px-3 text-sm text-[#172b2a] outline-none focus:border-[#13bda6]"
+              />
+            </label>
+            {loginError && <p role="alert" className="text-sm text-red-600">{loginError}</p>}
+            <button
+              type="submit"
+              disabled={loginPending}
+              className="h-11 w-full rounded-xl bg-[#13bda6] text-sm font-semibold text-white hover:bg-[#0e9683] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loginPending ? 'Signing in…' : 'Sign in'}
+            </button>
+          </form>
           <Link to="/" className="mt-4 inline-block text-xs text-[#526867] hover:text-[#172b2a]">
             Return to public website
           </Link>

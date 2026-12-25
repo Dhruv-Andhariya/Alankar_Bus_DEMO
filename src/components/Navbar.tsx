@@ -1,10 +1,8 @@
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Menu, User as UserIcon, X } from 'lucide-react';
-import { useAuth } from '../context/AuthContext.tsx';
+import { Menu, X } from 'lucide-react';
 
 export function Navbar() {
-  const { firebaseUser, profile, signIn } = useAuth();
   const location = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
 
@@ -66,25 +64,12 @@ export function Navbar() {
 
         {/* Zone 3: 1 primary action */}
         <div className="flex items-center gap-3 shrink-0">
-          {firebaseUser ? (
-            <Link
-              to="/my-bookings"
-              className="hidden sm:inline-flex items-center gap-2 rounded-lg bg-[#172b2a] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#0e9683] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#13bda6]"
-            >
-              <UserIcon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="max-w-[120px] truncate">
-                {profile?.fullName?.split(' ')[0] || 'Account'}
-              </span>
-            </Link>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void signIn()}
-              className="hidden sm:inline-flex items-center rounded-lg bg-[#13bda6] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#0e9683] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#172b2a] cursor-pointer"
-            >
-              Sign in
-            </button>
-          )}
+          <Link
+            to="/admin"
+            className="hidden sm:inline-flex items-center rounded-lg bg-[#13bda6] px-4 py-2 text-xs font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#0e9683] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#172b2a]"
+          >
+            Admin sign in
+          </Link>
 
           <button
             type="button"
@@ -121,28 +106,13 @@ export function Navbar() {
                 </Link>
               ),
             )}
-            <div className="pt-2">
-              {firebaseUser ? (
-                <Link
-                  to="/my-bookings"
-                  onClick={() => setMobileOpen(false)}
-                  className="block w-full rounded-lg bg-[#172b2a] px-4 py-2.5 text-center text-sm font-semibold text-white"
-                >
-                  My Account
-                </Link>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileOpen(false);
-                    void signIn();
-                  }}
-                  className="w-full rounded-lg bg-[#13bda6] px-4 py-2.5 text-center text-sm font-semibold text-white cursor-pointer"
-                >
-                  Sign in with Google
-                </button>
-              )}
-            </div>
+            <Link
+              to="/admin"
+              onClick={() => setMobileOpen(false)}
+              className="mt-2 block w-full rounded-lg bg-[#13bda6] px-4 py-2.5 text-center text-sm font-semibold text-white"
+            >
+              Admin sign in
+            </Link>
           </div>
         </div>
       )}

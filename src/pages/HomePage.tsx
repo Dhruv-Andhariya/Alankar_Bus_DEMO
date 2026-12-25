@@ -14,11 +14,11 @@ import {
 } from 'lucide-react';
 import { SearchPanel, getTodayISO } from '../components/SearchPanel.tsx';
 import { formatINR, type CitySummary } from '../shared/types.ts';
+import HERO_IMG from '../assets/images/alankar-travels-hero-4k.jpeg';
+import SURAT_IMG from '../assets/images/surat-destination.jpeg';
+import BHAVNAGAR_IMG from '../assets/images/bhavnagar-destination.jpeg';
 
-const HERO_IMG = '/src/assets/images/hero_luxury_coach_1798102977081.jpg';
-const SURAT_IMG = '/src/assets/images/dest_surat_skyline_1798102976257.jpg';
 const MUMBAI_IMG = '/src/assets/images/dest_mumbai_coast_1798102977140.jpg';
-const PALITANA_IMG = '/src/assets/images/dest_bhavnagar_palitana_1798102978287.jpg';
 
 interface RouteRow {
   id: string;
@@ -109,7 +109,7 @@ export function HomePage() {
       name: 'Palitana & Bhavnagar',
       region: 'Saurashtra Hub',
       summary: 'Operating hub connecting Palitana, Songadh, and Sihor toward South Gujarat.',
-      image: PALITANA_IMG,
+      image: BHAVNAGAR_IMG,
       from: 'palitana',
       to: 'surat',
     },
@@ -149,7 +149,7 @@ export function HomePage() {
         <div className="relative min-h-[540px] w-full overflow-hidden lg:min-h-[600px]">
           <img
             src={HERO_IMG}
-            alt="Alankar Travels modern white and turquoise luxury coach on the highway"
+            alt="Alankar Travels coaches parked at the terminal"
             referrerPolicy="no-referrer"
             className="absolute inset-0 h-full w-full object-cover object-center"
           />

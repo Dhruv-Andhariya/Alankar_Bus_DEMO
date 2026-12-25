@@ -1,22 +1,34 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getAuth,
-  GoogleAuthProvider,
-  signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const googleAuthProvider = new GoogleAuthProvider();
-googleAuthProvider.setCustomParameters({ prompt: 'select_account' });
-
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
 export const logOut = () => signOut(auth);
+
+const ADMIN_SESSION_TOKEN_KEY = 'alankar.admin.session';
+
+export function getAdminSessionToken(): string | null {
+  return typeof window === 'undefined'
+    ? null
+    : window.localStorage.getItem(ADMIN_SESSION_TOKEN_KEY);
+}
+
+export function saveAdminSessionToken(token: string): void {
+  window.localStorage.setItem(ADMIN_SESSION_TOKEN_KEY, token);
+}
+
+export function clearAdminSessionToken(): void {
+  window.localStorage.removeItem(ADMIN_SESSION_TOKEN_KEY);
+}
 
 export async function getAuthToken(): Promise<string | null> {
   await auth.authStateReady();
+  const adminToken = getAdminSessionToken();
+  if (adminToken) return adminToken;
   const user = auth.currentUser;
   if (!user) return null;
   return user.getIdToken();
@@ -27,9 +39,12 @@ export async function authFetch(
   init: RequestInit = {},
 ): Promise<Response> {
   await auth.authStateReady();
-  const user = auth.currentUser;
   const headers = new Headers(init.headers);
-  if (user) {
+  const adminToken = getAdminSessionToken();
+  const user = adminToken ? null : auth.currentUser;
+  if (adminToken) {
+    headers.set('Authorization', `Bearer ${adminToken}`);
+  } else if (user) {
     const token = await user.getIdToken();
     headers.set('Authorization', `Bearer ${token}`);
   }

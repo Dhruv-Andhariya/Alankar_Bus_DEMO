@@ -1,11 +1,13 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { and, asc, desc, eq, gt } from 'drizzle-orm';
+import rateLimit from 'express-rate-limit';
+import { and, asc, desc, eq, gt, inArray } from 'drizzle-orm';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import { db } from '../db/index.ts';
 import {
   auditLogs,
+  adminCredentials,
   boardingPoints,
   bookings,
   bookingSeats,
@@ -36,9 +38,58 @@ import {
   verifyRazorpaySignature,
   verifyRazorpayWebhookSignature,
 } from './razorpay.ts';
+import { getTicketUrl, sendTicketDelivery, type TicketDelivery } from './ticketNotifications.ts';
 import { broadcastTripUpdate } from './ws.ts';
+import { createAdminSession, verifyAdminPassword } from './adminAuth.ts';
 
 export const bookingRouter = Router();
+
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many login attempts. Please wait and try again.' },
+});
+
+bookingRouter.post('/auth/admin/login', adminLoginLimiter, async (req, res) => {
+  const parsed = z.object({
+    loginId: z.string().trim().min(1).max(80),
+    password: z.string().min(1).max(256),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Enter your Admin ID and password.' });
+    return;
+  }
+
+  try {
+    const loginId = parsed.data.loginId.toLowerCase();
+    const [credential] = await db
+      .select({
+        userId: adminCredentials.userId,
+        passwordHash: adminCredentials.passwordHash,
+      })
+      .from(adminCredentials)
+      .innerJoin(users, eq(adminCredentials.userId, users.id))
+      .where(
+        and(
+          eq(adminCredentials.loginId, loginId),
+          eq(adminCredentials.isActive, true),
+          eq(users.isActive, true),
+        ),
+      );
+
+    if (!credential || !(await verifyAdminPassword(parsed.data.password, credential.passwordHash))) {
+      res.status(401).json({ error: 'Invalid Admin ID or password.' });
+      return;
+    }
+
+    res.json({ token: createAdminSession(credential.userId) });
+  } catch (error) {
+    console.error('Admin login failed:', error);
+    res.status(500).json({ error: 'Unable to sign in right now.' });
+  }
+});
 
 function generatePNR(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -47,6 +98,128 @@ function generatePNR(): string {
     suffix += chars[crypto.randomInt(chars.length)];
   }
   return `AT${suffix}`;
+}
+
+async function dispatchBookingTicketNotifications(bookingId: string): Promise<void> {
+  try {
+    const [booking] = await db.select().from(bookings).where(eq(bookings.id, bookingId));
+    if (!booking || booking.status !== 'CONFIRMED') {
+      throw new Error('Ticket notifications require a confirmed booking.');
+    }
+
+    const [trip] = await db.select().from(trips).where(eq(trips.id, booking.tripId));
+    const [fromCity] = await db.select().from(cities).where(eq(cities.id, booking.fromCityId));
+    const [toCity] = await db.select().from(cities).where(eq(cities.id, booking.toCityId));
+    const seatRows = await db
+      .select({ seatNumber: bookingSeats.seatNumber })
+      .from(bookingSeats)
+      .where(eq(bookingSeats.bookingId, booking.id));
+    const ticketUrl = getTicketUrl(booking.pnr);
+    const subject = `Alankar Travels ticket — PNR ${booking.pnr}`;
+    const body = [
+      'Your Alankar Travels booking is confirmed.',
+      `PNR: ${booking.pnr}`,
+      `Journey: ${fromCity?.name ?? 'Origin'} to ${toCity?.name ?? 'destination'}`,
+      `Date and departure: ${trip?.journeyDate ?? 'See ticket'} at ${trip?.departureTime ?? 'see ticket'}`,
+      `Seats: ${seatRows.map((seat) => seat.seatNumber).join(', ')}`,
+      `Paid: INR ${Number(booking.totalAmount).toFixed(2)}`,
+      `Ticket: ${ticketUrl}`,
+      'To view the ticket, enter the booking email address or mobile number on the ticket page.',
+    ].join('\n');
+
+    const deliveries: TicketDelivery[] = [
+      {
+        channel: 'EMAIL',
+        recipient: booking.contactEmail,
+        subject,
+        body,
+        pnr: booking.pnr,
+        ticketUrl,
+      },
+    ];
+    if (booking.whatsappOptIn) {
+      deliveries.push({
+        channel: 'WHATSAPP',
+        recipient: booking.contactPhone,
+        subject,
+        body: `Your Alankar Travels booking ${booking.pnr} is confirmed. Ticket: ${ticketUrl}`,
+        pnr: booking.pnr,
+        ticketUrl,
+      });
+    }
+
+    for (const delivery of deliveries) {
+      await db
+        .insert(notifications)
+        .values({
+          bookingId: booking.id,
+          userId: booking.userId,
+          channel: delivery.channel,
+          recipient: delivery.recipient,
+          subject: delivery.subject,
+          body: delivery.body,
+          status: 'QUEUED',
+        })
+        .onConflictDoNothing({
+          target: [notifications.bookingId, notifications.channel],
+        });
+    }
+
+    const notificationRows = await db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.bookingId, booking.id));
+    for (const notification of notificationRows) {
+      const delivery = deliveries.find((item) => item.channel === notification.channel);
+      if (
+        !delivery ||
+        (notification.status !== 'QUEUED' && notification.status !== 'FAILED')
+      ) {
+        continue;
+      }
+
+      const [claimed] = await db
+        .update(notifications)
+        .set({ status: 'SENDING' })
+        .where(
+          and(
+            eq(notifications.id, notification.id),
+            inArray(notifications.status, ['QUEUED', 'FAILED']),
+          ),
+        )
+        .returning({ id: notifications.id });
+      if (!claimed) continue;
+
+      try {
+        await sendTicketDelivery(delivery);
+        await db
+          .update(notifications)
+          .set({ status: 'SENT' })
+          .where(eq(notifications.id, notification.id));
+      } catch (error) {
+        console.error(
+          `Ticket ${notification.channel} delivery failed for booking ${booking.id}:`,
+          error instanceof Error ? error.message : 'Unknown delivery error.',
+        );
+        try {
+          await db
+            .update(notifications)
+            .set({ status: 'FAILED' })
+            .where(eq(notifications.id, notification.id));
+        } catch (statusError) {
+          console.error(
+            `Could not record failed ${notification.channel} delivery for booking ${booking.id}:`,
+            statusError,
+          );
+        }
+      }
+    }
+  } catch (error) {
+    console.error(
+      `Could not prepare ticket notifications for confirmed booking ${bookingId}:`,
+      error instanceof Error ? error.message : 'Unknown notification error.',
+    );
+  }
 }
 
 async function computeCouponDiscount(code: string | undefined, baseFare: number) {
@@ -233,6 +406,7 @@ bookingRouter.post('/bookings/initiate', optionalAuth, async (req: AuthRequest, 
     contactName: z.string().trim().min(2).max(120),
     contactEmail: z.string().trim().email(),
     contactPhone: z.string().trim().regex(/^[0-9+\-\s]{8,16}$/),
+    whatsappOptIn: z.boolean().optional().default(false),
     emergencyContact: z.string().trim().max(20).optional().default(''),
     passengers: z
       .array(
@@ -424,6 +598,7 @@ bookingRouter.post('/bookings/initiate', optionalAuth, async (req: AuthRequest, 
           contactName: input.contactName,
           contactEmail: input.contactEmail,
           contactPhone: input.contactPhone,
+          whatsappOptIn: input.whatsappOptIn,
           emergencyContact: input.emergencyContact,
           baseFare: baseFare.toFixed(2),
           taxAmount: taxAmount.toFixed(2),
@@ -619,6 +794,7 @@ async function finalizeVerifiedPayment(params: {
 
   if (pm.status === 'SUCCESS') {
     const [existingBk] = await db.select().from(bookings).where(eq(bookings.id, pm.bookingId));
+    await dispatchBookingTicketNotifications(pm.bookingId);
     return { ok: true, pnr: existingBk?.pnr, bookingId: pm.bookingId };
   }
 
@@ -712,16 +888,6 @@ async function finalizeVerifiedPayment(params: {
         and(eq(seatLocks.tripId, bk.tripId), eq(seatLocks.sessionKey, bk.lockSessionKey)),
       );
 
-    await tx.insert(notifications).values({
-      userId: bk.userId,
-      bookingId: bk.id,
-      channel: 'EMAIL',
-      recipient: bk.contactEmail,
-      subject: `Alankar Travels Booking Confirmed — PNR ${bk.pnr}`,
-      body: `Your reservation for ${pendingSeats.map((s) => s.seatNumber).join(', ')} is confirmed.`,
-      status: 'QUEUED',
-    });
-
     await tx.insert(auditLogs).values({
       actorUserId: bk.userId,
       actorEmail: bk.contactEmail,
@@ -746,6 +912,8 @@ async function finalizeVerifiedPayment(params: {
       seatIds: txOut.seatIds,
     });
   }
+
+  if (txOut.ok) await dispatchBookingTicketNotifications(txOut.bookingId);
 
   return txOut;
 }
@@ -824,6 +992,7 @@ bookingRouter.post('/webhooks/razorpay', async (req, res) => {
           .update(bookings)
           .set({ status: 'CONFIRMED', updatedAt: new Date() })
           .where(eq(bookings.id, pm.bookingId));
+        await dispatchBookingTicketNotifications(pm.bookingId);
       }
     }
 

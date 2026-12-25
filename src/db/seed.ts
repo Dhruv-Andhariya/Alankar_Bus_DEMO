@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import * as dotenv from 'dotenv';
 import { eq } from 'drizzle-orm';
 import { db, pool } from './index.ts';
 import {
@@ -25,8 +24,6 @@ import {
   tripSeats,
   tripStops,
 } from './schema.ts';
-
-dotenv.config();
 
 const HERO_BUS_IMG = '/src/assets/images/hero_luxury_coach_1798102977081.jpg';
 const SLEEPER_IMG = '/src/assets/images/fleet_sleeper_interior_1798102976910.jpg';
@@ -510,6 +507,46 @@ export async function runSeed() {
       imageUrl: HERO_BUS_IMG,
       isDemo: true,
     },
+    {
+      name: 'Alankar Bhavnagar Dayliner (Demo)',
+      registrationNumber: 'GJ-04-DEMO-0404',
+      busTypeId: btByName.get('AC Executive Seater (2+2)')!.id,
+      seatTemplateId: seaterTpl.id,
+      capacity: 36,
+      amenities: ['Air Conditioning', 'Push-back Seats', 'USB Charging', 'Overhead Luggage', 'Water Bottle'],
+      imageUrl: SEATER_IMG,
+      isDemo: true,
+    },
+    {
+      name: 'Alankar Saurashtra Sleeper (Demo)',
+      registrationNumber: 'GJ-04-DEMO-0505',
+      busTypeId: btByName.get('AC Sleeper (2+1)')!.id,
+      seatTemplateId: sleeperTpl.id,
+      capacity: 30,
+      amenities: ['Air Conditioning', 'Reading Light', 'USB Charging', 'Blanket & Pillow', 'Water Bottle', 'Emergency Exit'],
+      imageUrl: SLEEPER_IMG,
+      isDemo: true,
+    },
+    {
+      name: 'Alankar Mumbai Coastal Sleeper (Demo)',
+      registrationNumber: 'GJ-04-DEMO-0606',
+      busTypeId: btByName.get('AC Sleeper (2+1)')!.id,
+      seatTemplateId: sleeperTpl.id,
+      capacity: 30,
+      amenities: ['Air Conditioning', 'Reading Light', 'USB Charging', 'Blanket & Pillow', 'Water Bottle', 'Emergency Exit'],
+      imageUrl: SLEEPER_IMG,
+      isDemo: true,
+    },
+    {
+      name: 'Alankar Palitana Combo Coach (Demo)',
+      registrationNumber: 'GJ-04-DEMO-0707',
+      busTypeId: btByName.get('AC Seater + Sleeper (2+1)')!.id,
+      seatTemplateId: comboTpl.id,
+      capacity: 30,
+      amenities: ['Air Conditioning', 'Reading Light', 'USB Charging', 'Curtains', 'First Aid Kit', 'Blanket & Pillow'],
+      imageUrl: HERO_BUS_IMG,
+      isDemo: true,
+    },
   ];
   for (const b of busSeeds) {
     await db.insert(buses).values(b).onConflictDoNothing({ target: buses.registrationNumber });
@@ -684,9 +721,13 @@ export async function runSeed() {
     { suffix: 'S1', routeCode: 'BHV-SRT', busReg: 'GJ-04-DEMO-0101', dep: '22:00', durationMins: 420, baseFare: 680 },
     { suffix: 'S2', routeCode: 'BHV-SRT', busReg: 'GJ-04-DEMO-0202', dep: '07:30', durationMins: 435, baseFare: 520 },
     { suffix: 'S3', routeCode: 'BHV-SRT', busReg: 'GJ-04-DEMO-0303', dep: '20:30', durationMins: 420, baseFare: 600 },
+    { suffix: 'S4', routeCode: 'BHV-SRT', busReg: 'GJ-04-DEMO-0404', dep: '09:00', durationMins: 420, baseFare: 540 },
     { suffix: 'R1', routeCode: 'SRT-BHV', busReg: 'GJ-04-DEMO-0101', dep: '22:30', durationMins: 420, baseFare: 680 },
+    { suffix: 'R2', routeCode: 'SRT-BHV', busReg: 'GJ-04-DEMO-0505', dep: '08:00', durationMins: 435, baseFare: 540 },
     { suffix: 'M1', routeCode: 'BHV-MUM', busReg: 'GJ-04-DEMO-0101', dep: '19:00', durationMins: 720, baseFare: 1150 },
+    { suffix: 'M2', routeCode: 'BHV-MUM', busReg: 'GJ-04-DEMO-0606', dep: '20:00', durationMins: 720, baseFare: 1150 },
     { suffix: 'P1', routeCode: 'PLT-SRT', busReg: 'GJ-04-DEMO-0303', dep: '20:00', durationMins: 495, baseFare: 720 },
+    { suffix: 'P2', routeCode: 'PLT-SRT', busReg: 'GJ-04-DEMO-0707', dep: '19:00', durationMins: 495, baseFare: 720 },
   ];
 
   const createdTripIds: string[] = [];

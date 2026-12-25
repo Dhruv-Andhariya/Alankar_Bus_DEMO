@@ -6,8 +6,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
-import { auth, authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import {
+  authFetch,
+  clearAdminSessionToken,
+  getAdminSessionToken,
+  logOut,
+  saveAdminSessionToken,
+} from '../lib/firebase.ts';
 import type { RoleCode } from '../shared/types.ts';
 
 export interface UserProfile {
@@ -20,11 +25,10 @@ export interface UserProfile {
 }
 
 interface AuthContextValue {
-  firebaseUser: User | null;
   profile: UserProfile | null;
   loading: boolean;
   isOpsUser: boolean;
-  signIn: () => Promise<void>;
+  signIn: (loginId: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
 }
@@ -32,12 +36,11 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const loadProfile = useCallback(async (user: User | null) => {
-    if (!user) {
+  const loadProfile = useCallback(async () => {
+    if (!getAdminSessionToken()) {
       setProfile(null);
       return;
     }
@@ -46,32 +49,41 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (resp.ok) {
         const data = (await resp.json()) as { user: UserProfile };
         setProfile(data.user);
+      } else if (resp.status === 401) {
+        clearAdminSessionToken();
+        setProfile(null);
       }
     } catch {
-      // Keep firebaseUser active even if profile sync retries on next request
+      setProfile(null);
     }
   }, []);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (user) => {
-      setFirebaseUser(user);
-      await loadProfile(user);
-      setLoading(false);
-    });
-    return () => unsub();
+    void loadProfile().finally(() => setLoading(false));
   }, [loadProfile]);
 
-  const signIn = useCallback(async () => {
-    await signInWithGoogle();
-  }, []);
+  const signIn = useCallback(async (loginId: string, password: string) => {
+    const resp = await fetch('/api/auth/admin/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loginId, password }),
+    });
+    const data = (await resp.json()) as { token?: string; error?: string };
+    if (!resp.ok || !data.token) {
+      throw new Error(data.error || 'Unable to sign in.');
+    }
+    saveAdminSessionToken(data.token);
+    await loadProfile();
+  }, [loadProfile]);
 
   const signOut = useCallback(async () => {
+    clearAdminSessionToken();
     await logOut();
     setProfile(null);
   }, []);
 
   const refreshProfile = useCallback(async () => {
-    await loadProfile(auth.currentUser);
+    await loadProfile();
   }, [loadProfile]);
 
   const isOpsUser = Boolean(
@@ -81,7 +93,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return (
     <AuthContext.Provider
       value={{
-        firebaseUser,
         profile,
         loading,
         isOpsUser,

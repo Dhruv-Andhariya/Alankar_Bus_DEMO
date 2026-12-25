@@ -1,7 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeftRight, Calendar, MapPin, Search, Users } from 'lucide-react';
+import { Calendar, MapPin, Search, Users } from 'lucide-react';
 import type { CitySummary } from '../shared/types.ts';
+
+const ORIGIN_CITY_OPTIONS = [
+  { slug: 'palitana', name: 'Palitana' },
+  { slug: 'bhavnagar', name: 'Bhavnagar' },
+];
+const DESTINATION_CITY_OPTIONS = [
+  { slug: 'surat', name: 'Surat' },
+  { slug: 'mumbai', name: 'Mumbai' },
+];
+const ORIGIN_CITY_SLUGS = new Set(ORIGIN_CITY_OPTIONS.map((city) => city.slug));
+const DESTINATION_CITY_SLUGS = new Set(DESTINATION_CITY_OPTIONS.map((city) => city.slug));
 
 interface SearchPanelProps {
   cities: CitySummary[];
@@ -27,27 +38,29 @@ export function SearchPanel({
   compact = false,
 }: SearchPanelProps) {
   const navigate = useNavigate();
-  const [fromSlug, setFromSlug] = useState(initialFrom || 'bhavnagar');
-  const [toSlug, setToSlug] = useState(initialTo || 'surat');
+  const [fromSlug, setFromSlug] = useState(
+    initialFrom && ORIGIN_CITY_SLUGS.has(initialFrom) ? initialFrom : 'bhavnagar',
+  );
+  const [toSlug, setToSlug] = useState(
+    initialTo && DESTINATION_CITY_SLUGS.has(initialTo) ? initialTo : 'surat',
+  );
   const [journeyDate, setJourneyDate] = useState(initialDate || getTodayISO());
   const [returnDate, setReturnDate] = useState('');
   const [passengers, setPassengers] = useState(initialPassengers);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (initialFrom) setFromSlug(initialFrom);
-    if (initialTo) setToSlug(initialTo);
+    if (initialFrom && ORIGIN_CITY_SLUGS.has(initialFrom)) setFromSlug(initialFrom);
+    if (initialTo && DESTINATION_CITY_SLUGS.has(initialTo)) setToSlug(initialTo);
     if (initialDate) setJourneyDate(initialDate);
   }, [initialFrom, initialTo, initialDate]);
 
-  const selectableCities = cities.filter((c) => !c.isDefaultBypass);
-  const bypassCities = cities.filter((c) => c.isDefaultBypass);
-
-  const handleSwap = () => {
-    setFromSlug(toSlug);
-    setToSlug(fromSlug);
-    setError(null);
-  };
+  const originCities = ORIGIN_CITY_OPTIONS.map(
+    (option) => cities.find((city) => city.slug === option.slug) ?? option,
+  );
+  const destinationCities = DESTINATION_CITY_OPTIONS.map(
+    (option) => cities.find((city) => city.slug === option.slug) ?? option,
+  );
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -97,39 +110,16 @@ export function SearchPanel({
             onChange={(e) => setFromSlug(e.target.value)}
             className="h-11 w-full rounded-xl border border-[#d6e6e3] bg-[#eaf7f4]/40 px-3 text-sm font-medium text-[#172b2a] focus:border-[#13bda6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#13bda6]/25"
           >
-            <optgroup label="Configured Passenger Terminals">
-              {selectableCities.map((c) => (
-                <option key={c.id} value={c.slug}>
-                  {c.name}
-                </option>
-              ))}
-            </optgroup>
-            {bypassCities.length > 0 && (
-              <optgroup label="Pass-through Bypass (Not Bookable)">
-                {bypassCities.map((c) => (
-                  <option key={c.id} value={c.slug} disabled>
-                    {c.name} — Bypass only
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            {originCities.map((city) => (
+              <option key={city.slug} value={city.slug}>
+                {city.name}
+              </option>
+            ))}
           </select>
         </div>
 
-        {/* Swap button */}
-        <div className="flex justify-center lg:col-span-1 lg:pb-1">
-          <button
-            type="button"
-            onClick={handleSwap}
-            aria-label="Swap origin and destination"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#d6e6e3] bg-white text-[#172b2a] transition-colors hover:border-[#13bda6] hover:bg-[#eaf7f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#13bda6] cursor-pointer"
-          >
-            <ArrowLeftRight className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-
         {/* Destination */}
-        <div className="lg:col-span-3">
+        <div className="lg:col-span-4">
           <label
             htmlFor="search-to"
             className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-[#526867]"
@@ -143,22 +133,11 @@ export function SearchPanel({
             onChange={(e) => setToSlug(e.target.value)}
             className="h-11 w-full rounded-xl border border-[#d6e6e3] bg-[#eaf7f4]/40 px-3 text-sm font-medium text-[#172b2a] focus:border-[#13bda6] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#13bda6]/25"
           >
-            <optgroup label="Configured Passenger Terminals">
-              {selectableCities.map((c) => (
-                <option key={c.id} value={c.slug}>
-                  {c.name}
-                </option>
-              ))}
-            </optgroup>
-            {bypassCities.length > 0 && (
-              <optgroup label="Pass-through Bypass (Not Bookable)">
-                {bypassCities.map((c) => (
-                  <option key={c.id} value={c.slug} disabled>
-                    {c.name} — Bypass only
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            {destinationCities.map((city) => (
+              <option key={city.slug} value={city.slug}>
+                {city.name}
+              </option>
+            ))}
           </select>
         </div>
 

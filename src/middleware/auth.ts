@@ -1,10 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
 import type { DecodedIdToken } from 'firebase-admin/auth';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { adminAuth } from '../lib/firebase-admin.ts';
 import { db } from '../db/index.ts';
-import { roles, userRoles, users } from '../db/schema.ts';
+import { adminCredentials, roles, userRoles, users } from '../db/schema.ts';
 import type { RoleCode } from '../shared/types.ts';
+import { verifyAdminSession } from '../server/adminAuth.ts';
 
 export interface DbUserProfile {
   id: string;
@@ -16,7 +17,7 @@ export interface DbUserProfile {
 }
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: DecodedIdToken | { uid: string; email: string; name: string; adminSession: true };
   dbUser?: DbUserProfile;
 }
 
@@ -99,6 +100,43 @@ export async function syncUserWithRoles(
   };
 }
 
+async function loadAdminProfile(userId: string): Promise<DbUserProfile | null> {
+  const [account] = await db
+    .select({
+      id: users.id,
+      uid: users.uid,
+      email: users.email,
+      fullName: users.fullName,
+      phone: users.phone,
+    })
+    .from(users)
+    .innerJoin(adminCredentials, eq(adminCredentials.userId, users.id))
+    .where(
+      and(
+        eq(users.id, userId),
+        eq(users.isActive, true),
+        eq(adminCredentials.isActive, true),
+      ),
+    );
+  if (!account) return null;
+
+  const roleRows = await db
+    .select({ code: roles.code })
+    .from(userRoles)
+    .innerJoin(roles, eq(userRoles.roleId, roles.id))
+    .where(eq(userRoles.userId, account.id));
+
+  return {
+    ...account,
+    roles: roleRows.map((row) => row.code as RoleCode),
+  };
+}
+
+async function authenticateAdminSession(token: string): Promise<DbUserProfile | null> {
+  const userId = verifyAdminSession(token);
+  return userId ? loadAdminProfile(userId) : null;
+}
+
 export const requireAuth = async (
   req: AuthRequest,
   res: Response,
@@ -117,6 +155,23 @@ export const requireAuth = async (
   }
 
   try {
+    if (token.startsWith('adm1.')) {
+      const profile = await authenticateAdminSession(token);
+      if (!profile) {
+        res.status(401).json({ error: 'Your admin session is invalid or expired.' });
+        return;
+      }
+      req.user = {
+        uid: profile.uid,
+        email: profile.email,
+        name: profile.fullName,
+        adminSession: true,
+      };
+      req.dbUser = profile;
+      next();
+      return;
+    }
+
     const decoded = await adminAuth.verifyIdToken(token);
     req.user = decoded;
     req.dbUser = await syncUserWithRoles(decoded);
@@ -143,6 +198,21 @@ export const optionalAuth = async (
     return;
   }
   try {
+    if (token.startsWith('adm1.')) {
+      const profile = await authenticateAdminSession(token);
+      if (profile) {
+        req.user = {
+          uid: profile.uid,
+          email: profile.email,
+          name: profile.fullName,
+          adminSession: true,
+        };
+        req.dbUser = profile;
+      }
+      next();
+      return;
+    }
+
     const decoded = await adminAuth.verifyIdToken(token);
     req.user = decoded;
     req.dbUser = await syncUserWithRoles(decoded);

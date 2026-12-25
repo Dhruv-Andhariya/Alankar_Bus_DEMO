@@ -74,6 +74,73 @@ interface PaxDraft {
   gender: PassengerGender;
 }
 
+interface RazorpayPaymentResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayCheckoutOptions {
+  key: string;
+  amount: number;
+  currency: string;
+  name: string;
+  description: string;
+  order_id: string;
+  prefill: { name: string; email: string; contact: string };
+  theme: { color: string };
+  handler: (response: RazorpayPaymentResponse) => void | Promise<void>;
+  modal: { ondismiss: () => void };
+}
+
+interface RazorpayCheckoutInstance {
+  open(): void;
+  on(
+    event: 'payment.failed',
+    handler: (response: { error?: { description?: string } }) => void,
+  ): void;
+}
+
+type RazorpayCheckoutConstructor = new (
+  options: RazorpayCheckoutOptions,
+) => RazorpayCheckoutInstance;
+
+declare global {
+  interface Window {
+    Razorpay?: RazorpayCheckoutConstructor;
+  }
+}
+
+function loadRazorpayCheckout(): Promise<RazorpayCheckoutConstructor> {
+  if (window.Razorpay) return Promise.resolve(window.Razorpay);
+
+  return new Promise((resolve, reject) => {
+    const scriptUrl = 'https://checkout.razorpay.com/v1/checkout.js';
+    const existingScript = document.querySelector<HTMLScriptElement>(`script[src="${scriptUrl}"]`);
+    const script = existingScript ?? document.createElement('script');
+
+    script.addEventListener(
+      'load',
+      () => {
+        if (window.Razorpay) resolve(window.Razorpay);
+        else reject(new Error('Razorpay Checkout did not initialize.'));
+      },
+      { once: true },
+    );
+    script.addEventListener(
+      'error',
+      () => reject(new Error('Could not load Razorpay Checkout.')),
+      { once: true },
+    );
+
+    if (!existingScript) {
+      script.src = scriptUrl;
+      script.async = true;
+      document.body.appendChild(script);
+    }
+  });
+}
+
 function getOrCreateLockSessionKey(): string {
   const existing = window.sessionStorage.getItem('alankar_lock_session');
   if (existing && existing.length >= 16) return existing;
@@ -112,6 +179,7 @@ export function TripBookingPage() {
   const [contactName, setContactName] = useState('');
   const [contactEmail, setContactEmail] = useState('');
   const [contactPhone, setContactPhone] = useState('');
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [emergencyContact, setEmergencyContact] = useState('');
   const [paxDrafts, setPaxDrafts] = useState<PaxDraft[]>([]);
   const [termsAccepted, setTermsAccepted] = useState(false);
@@ -126,6 +194,7 @@ export function TripBookingPage() {
     bookingId: string;
     pnr: string;
     orderId: string;
+    keyId: string | null;
     totalAmount: number;
     mode: 'SANDBOX' | 'LIVE';
   } | null>(null);
@@ -386,6 +455,7 @@ export function TripBookingPage() {
           contactName: contactName.trim(),
           contactEmail: contactEmail.trim(),
           contactPhone: contactPhone.trim(),
+          whatsappOptIn,
           emergencyContact: emergencyContact.trim(),
           passengers: paxDrafts.map((p) => ({
             seatId: p.seatId,
@@ -404,6 +474,7 @@ export function TripBookingPage() {
         bookingId: data.bookingId,
         pnr: data.pnr,
         orderId: data.orderId,
+        keyId: data.keyId ?? null,
         totalAmount: data.totalAmount,
         mode: data.mode,
       });
@@ -447,6 +518,66 @@ export function TripBookingPage() {
     } catch {
       setError('Could not complete payment verification.');
     } finally {
+      setProcessingPay(false);
+    }
+  };
+
+  const handleRazorpayCheckout = async () => {
+    if (!pendingOrder?.keyId) return;
+    setProcessingPay(true);
+    setError(null);
+
+    try {
+      const Razorpay = await loadRazorpayCheckout();
+      const checkout = new Razorpay({
+        key: pendingOrder.keyId,
+        amount: Math.round(pendingOrder.totalAmount * 100),
+        currency: 'INR',
+        name: 'Alankar Travels',
+        description: `Bus booking ${pendingOrder.pnr}`,
+        order_id: pendingOrder.orderId,
+        prefill: {
+          name: contactName.trim(),
+          email: contactEmail.trim(),
+          contact: contactPhone.trim(),
+        },
+        theme: { color: '#13bda6' },
+        handler: async (payment) => {
+          try {
+            const resp = await fetch('/api/bookings/verify-payment', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                orderId: payment.razorpay_order_id,
+                paymentId: payment.razorpay_payment_id,
+                signature: payment.razorpay_signature,
+              }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+              setError(data.error || 'Payment verification failed. Contact support before retrying.');
+              setProcessingPay(false);
+              return;
+            }
+            navigate(`/ticket/${data.pnr}?contact=${encodeURIComponent(contactEmail.trim())}`);
+          } catch {
+            setError('Payment was received, but confirmation could not be checked. Contact support before retrying.');
+            setProcessingPay(false);
+          }
+        },
+        modal: {
+          ondismiss: () => setProcessingPay(false),
+        },
+      });
+
+      checkout.on('payment.failed', (response) => {
+        setError(response.error?.description || 'Payment failed. You can try again before the seat hold expires.');
+        setProcessingPay(false);
+      });
+      checkout.open();
+    } catch (checkoutError) {
+      console.error('Failed to open Razorpay Checkout:', checkoutError);
+      setError('Could not open Razorpay Checkout. Check your connection and try again.');
       setProcessingPay(false);
     }
   };
@@ -701,6 +832,17 @@ export function TripBookingPage() {
                     className="h-10 rounded-lg border border-[#d6e6e3] px-3 text-sm"
                   />
                 </div>
+                <label className="mt-3 flex items-start gap-2.5 text-xs text-[#526867]">
+                  <input
+                    type="checkbox"
+                    checked={whatsappOptIn}
+                    onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-[#cbd6d5] accent-[#13bda6]"
+                  />
+                  <span>
+                    Send my ticket and booking updates to this number on WhatsApp. This is optional.
+                  </span>
+                </label>
               </div>
 
               <label className="flex items-start gap-2.5 text-xs text-[#526867]">
@@ -722,7 +864,9 @@ export function TripBookingPage() {
             <div className="rounded-2xl border border-[#d6e6e3] bg-white p-6">
               <div className="flex items-center gap-2 text-xs font-semibold text-[#0e9683]">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-                Razorpay {pendingOrder.mode === 'SANDBOX' ? 'Sandbox / Test Mode' : 'Live Checkout'}
+                {pendingOrder.keyId
+                  ? `Razorpay ${pendingOrder.mode === 'LIVE' ? 'Live' : 'Test'} Checkout`
+                  : 'Sandbox Payment Simulation'}
               </div>
               <h2 className="mt-2 font-display text-2xl font-bold text-[#172b2a]">
                 Complete payment for PNR {pendingOrder.pnr}
@@ -736,39 +880,53 @@ export function TripBookingPage() {
               </p>
 
               <div className="mt-6 rounded-xl border border-[#d6e6e3] bg-[#eaf7f4]/50 p-4 text-xs leading-relaxed text-[#526867]">
-                This environment is operating in <strong className="text-[#172b2a]">Sandbox Mode</strong>{' '}
-                because live Razorpay merchant credentials are not yet configured. Use the controls
-                below to verify server-side signature confirmation or payment failure lock release.
+                {pendingOrder.keyId
+                  ? `Complete payment securely in Razorpay ${pendingOrder.mode === 'LIVE' ? 'Live' : 'Test'} Checkout.`
+                  : 'No Razorpay API keys are configured. Use the simulation controls below to test booking confirmation and seat-lock release.'}
               </div>
 
-              <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {pendingOrder.keyId ? (
                 <button
                   type="button"
                   disabled={processingPay}
-                  onClick={() => void handleSandboxPayment('SUCCESS', 'UPI')}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#13bda6] px-5 text-sm font-semibold text-white hover:bg-[#0e9683] disabled:opacity-60 cursor-pointer"
-                >
-                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Confirm Test Payment (UPI)
-                </button>
-                <button
-                  type="button"
-                  disabled={processingPay}
-                  onClick={() => void handleSandboxPayment('SUCCESS', 'CARD')}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#172b2a] px-5 text-sm font-semibold text-white hover:bg-[#0e9683] disabled:opacity-60 cursor-pointer"
+                  onClick={() => void handleRazorpayCheckout()}
+                  className="mt-6 inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#13bda6] px-5 text-sm font-semibold text-white hover:bg-[#0e9683] disabled:opacity-60 cursor-pointer"
                 >
                   <CreditCard className="h-4 w-4" aria-hidden="true" />
-                  Confirm Test Payment (Card)
+                  {processingPay ? 'Opening secure checkout…' : 'Pay with Razorpay'}
                 </button>
-              </div>
-              <button
-                type="button"
-                disabled={processingPay}
-                onClick={() => void handleSandboxPayment('FAILED', 'UPI')}
-                className="mt-3 w-full rounded-xl border border-red-200 py-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 cursor-pointer"
-              >
-                Simulate Failed Payment (Releases Seat Lock)
-              </button>
+              ) : (
+                <>
+                  <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      disabled={processingPay}
+                      onClick={() => void handleSandboxPayment('SUCCESS', 'UPI')}
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#13bda6] px-5 text-sm font-semibold text-white hover:bg-[#0e9683] disabled:opacity-60 cursor-pointer"
+                    >
+                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                      Confirm Test Payment (UPI)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={processingPay}
+                      onClick={() => void handleSandboxPayment('SUCCESS', 'CARD')}
+                      className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#172b2a] px-5 text-sm font-semibold text-white hover:bg-[#0e9683] disabled:opacity-60 cursor-pointer"
+                    >
+                      <CreditCard className="h-4 w-4" aria-hidden="true" />
+                      Confirm Test Payment (Card)
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={processingPay}
+                    onClick={() => void handleSandboxPayment('FAILED', 'UPI')}
+                    className="mt-3 w-full rounded-xl border border-red-200 py-2.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 cursor-pointer"
+                  >
+                    Simulate Failed Payment (Releases Seat Lock)
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
